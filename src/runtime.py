@@ -1,6 +1,7 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import httpx
 import uvicorn
@@ -13,6 +14,7 @@ from redis.asyncio import Redis
 from src.config import Config
 from src.core.limiter import DragonflyProjectLimiter
 from src.core.observability import setup_logging, setup_tracing, shutdown_tracing
+from src.core.token_usage import TokenUsage
 from src.main import create_app
 
 log = logging.getLogger(__name__)
@@ -32,6 +34,7 @@ token_reader = DragonflyApiTokenReader(
     lambda: service_tokens.token("projects", ["projects.tokens.read"]),
 )
 publisher = AmqpPublisher(cfg.rabbitmq.url)
+token_usage = TokenUsage(publisher)
 
 
 @asynccontextmanager
@@ -39,9 +42,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     setup_logging()
     if missing := cfg.missing_required():
         raise RuntimeError(f"Отсутствуют настройки: {', '.join(missing)}")
+    usage_worker = asyncio.create_task(token_usage.run())
     try:
         yield
     finally:
+        usage_worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await usage_worker
         await publisher.close()
         await http.aclose()
         await redis.aclose()
@@ -52,7 +59,9 @@ async def ready() -> None:
     await redis.ping()
 
 
-app = create_app(token_reader, publisher, DragonflyProjectLimiter(redis), ready)
+app = create_app(
+    token_reader, publisher, DragonflyProjectLimiter(redis), ready, token_usage=token_usage
+)
 app.router.lifespan_context = lifespan
 if cfg.tracing.enabled and cfg.tracing.otlp_endpoint:
     setup_tracing(app, cfg.tracing.otlp_endpoint)

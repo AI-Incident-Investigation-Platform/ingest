@@ -15,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from src.api.ingest.schemas import AlertIngest, AlertmanagerWebhook, DeploymentIngest
 from src.core.limiter import ProjectLimiter
+from src.core.token_usage import TokenUsage
 
 
 class IngestError(Exception):
@@ -29,11 +30,16 @@ class IngestError(Exception):
 
 class IngestService:
     def __init__(
-        self, tokens: ApiTokenReader, publisher: Publisher, limiter: ProjectLimiter
+        self,
+        tokens: ApiTokenReader,
+        publisher: Publisher,
+        limiter: ProjectLimiter,
+        token_usage: TokenUsage | None = None,
     ) -> None:
         self._tokens = tokens
         self._publisher = publisher
         self._limiter = limiter
+        self._token_usage = token_usage
 
     async def authenticate(self, request: Request, scope: str) -> ApiTokenInfo:
         key = request.headers.get("X-Ingest-Key")
@@ -181,4 +187,6 @@ class IngestService:
                     429, "ingest.queue_full", "Очередь алертов переполнена", 1
                 ) from exc
             raise
+        if self._token_usage is not None:
+            self._token_usage.record(token.token_id)
         return receipt_id

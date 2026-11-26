@@ -14,6 +14,7 @@ from pamqp.commands import Basic
 from starlette.types import Message
 
 from src.core.limiter import FakeProjectLimiter
+from src.core.token_usage import TokenUsage
 from src.main import create_app
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -48,6 +49,50 @@ def alert() -> dict[str, object]:
         "title": "HTTP 500",
         "started_at": "2026-11-05T10:00:00Z",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.case(id="ING-015")
+async def test_confirmed_ingest_records_one_usage_per_token() -> None:
+    publisher = FakePublisher()
+    usage = TokenUsage(publisher)
+    tokens = FakeApiTokenReader({"key": token("alert.ingest")})
+    app = create_app(tokens, publisher, token_usage=usage)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for _ in range(2):
+            response = await client.post(
+                "/api/v1/ingest/alerts", headers={"X-Ingest-Key": "key"}, json=alert()
+            )
+            assert response.status_code == 202
+        assert [message.type for _, message, _ in publisher.published] == [
+            "alert.received",
+            "alert.received",
+        ]
+        await usage.flush()
+        destination, message, _ = publisher.published[-1]
+        assert destination == Destination.command("projects", "token.used")
+        items = message.data["items"]
+        assert len(items) == 1
+        assert items[0]["token_id"] == str(TOKEN_ID)
+        assert datetime.fromisoformat(items[0]["last_used_at"]).tzinfo
+
+        publisher.fail_next = 1
+        response = await client.post(
+            "/api/v1/ingest/alerts", headers={"X-Ingest-Key": "key"}, json=alert()
+        )
+        assert response.status_code == 503
+        await usage.flush()
+        assert len(publisher.published) == 3
+
+        response = await client.post(
+            "/api/v1/ingest/alerts", headers={"X-Ingest-Key": "key"}, json=alert()
+        )
+        assert response.status_code == 202
+        publisher.fail_next = 1
+        await usage.flush()
+        assert len(publisher.published) == 4
 
 
 @pytest.mark.asyncio

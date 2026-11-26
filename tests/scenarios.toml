@@ -81,3 +81,9 @@ id = "ING-014"
 title = "Заполненная очередь RabbitMQ возвращает 429 отправителю"
 layer = "integration"
 domain = "ingest"
+
+[[scenario]]
+id = "ING-015"
+title = "Отметки подтверждённого приёма объединяются по токену и публикуются отдельно"
+layer = "unit"
+domain = "ingest"

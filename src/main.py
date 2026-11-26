@@ -10,6 +10,7 @@ from src.api.ingest.router import build_router
 from src.api.ingest.service import IngestError, IngestService
 from src.core.limiter import FakeProjectLimiter, ProjectLimiter
 from src.core.observability import setup_app_observability
+from src.core.token_usage import TokenUsage
 
 
 def create_app(
@@ -17,8 +18,10 @@ def create_app(
     publisher: Publisher,
     limiter: ProjectLimiter | None = None,
     readiness: Callable[[], Awaitable[None]] | None = None,
+    *,
+    token_usage: TokenUsage | None = None,
 ) -> FastAPI:
-    service = IngestService(tokens, publisher, limiter or FakeProjectLimiter())
+    service = IngestService(tokens, publisher, limiter or FakeProjectLimiter(), token_usage)
     app = FastAPI(title="AIIP ingest")
     app.include_router(build_router(service))
     setup_app_observability(app)
