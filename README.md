@@ -33,6 +33,9 @@ make ps
 make logs
 ```
 
-`make test` и `make test-all` сейчас выполняют unit-сценарии. Живой
-интеграционный прогон с `projects`, `auth`, Dragonfly и RabbitMQ нужен
-после готовности соседних сервисов и их учётных данных.
+`make test` запускает unit-тесты. Для `make test-all` задай
+`AIIP_TEST_RABBITMQ_URL` с адресом отдельного тестового RabbitMQ на
+localhost. Сначала подготовь очередь через
+`make -C ../incidents test-integration` с тем же адресом. Тест заполняет
+и очищает очередь `incidents.alerts`. Сквозной прогон с `projects`,
+`auth` и Dragonfly выполняется на стенде.
