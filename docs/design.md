@@ -52,7 +52,8 @@ fingerprint, startsAt и status. При частичной публикации 
 Две реплики за Traefik, без локального состояния. `/ready` проверяет
 Dragonfly. RabbitMQ подтверждает каждую публикацию; ошибка становится
 `503`. JSON-логи, OpenTelemetry для FastAPI, Redis и httpx, метрики
-Prometheus на `/metrics`.
+Prometheus на `/metrics`. `http_requests_active` показывает число запросов
+в обработке по HTTP-методу; `/health`, `/ready` и `/metrics` не учитываются.
 
 ## Ограничения текущего этапа
 

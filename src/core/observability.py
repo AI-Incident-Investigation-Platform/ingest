@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
+from fastapi.routing import iter_route_contexts
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
@@ -16,8 +17,9 @@ from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from starlette.routing import Match
 
-from src.core.metrics import HTTP_DURATION, HTTP_REQUESTS
+from src.core.metrics import HTTP_DURATION, HTTP_REQUESTS, HTTP_REQUESTS_ACTIVE
 
 
 def trace_id() -> str:
@@ -57,9 +59,14 @@ def setup_app_observability(app: FastAPI) -> None:
             current_trace_id if current_trace_id != "0" * 32 else uuid.uuid4().hex
         )
         start = time.perf_counter()
-        response = await call_next(request)
-        path = request.scope.get("route")
-        route_path = path.path if path else "unmatched"
+        with HTTP_REQUESTS_ACTIVE.labels(request.method).track_inprogress():
+            response = await call_next(request)
+        route_path = "unmatched"
+        for route in iter_route_contexts(app.routes):
+            match, _ = route.matches(request.scope)
+            if match != Match.NONE:
+                route_path = route.path or "unmatched"
+                break
         HTTP_REQUESTS.labels(request.method, route_path, str(response.status_code)).inc()
         HTTP_DURATION.labels(request.method, route_path).observe(time.perf_counter() - start)
         response.headers["X-Request-ID"] = request.state.request_id

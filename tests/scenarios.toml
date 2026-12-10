@@ -82,8 +82,21 @@ title = "Заполненная очередь RabbitMQ возвращает 429
 layer = "integration"
 domain = "ingest"
 
+
 [[scenario]]
 id = "ING-015"
 title = "Отметки подтверждённого приёма объединяются по токену и публикуются отдельно"
 layer = "unit"
 domain = "ingest"
+
+[[scenario]]
+id = "ING-016"
+title = "Метрика активных запросов уменьшается после успешного ответа и исключения"
+layer = "unit"
+domain = "observability"
+
+[[scenario]]
+id = "ING-017"
+title = "Метрики HTTP используют полный шаблон маршрута с префиксом"
+layer = "unit"
+domain = "observability"
