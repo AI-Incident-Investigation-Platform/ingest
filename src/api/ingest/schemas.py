@@ -62,3 +62,10 @@ class IngestAck(BaseModel):
 class AlertmanagerAck(BaseModel):
     receipt_ids: list[UUID]
     status: Literal["queued"] = "queued"
+
+
+class IngestReceipt(BaseModel):
+    """Итог обработки факта; смотреть по `receipt_id` из ответа приёма."""
+
+    receipt_id: UUID
+    status: Literal["stored", "duplicate"]
