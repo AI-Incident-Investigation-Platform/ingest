@@ -5,19 +5,11 @@ from aiip_kit.errors import DependencyUnavailableError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from src.core.limiter_lua import TOKEN_BUCKET_LUA
+from src.core.dragonfly.limiter_lua import TOKEN_BUCKET_LUA
 
 
 class ProjectLimiter(Protocol):
     async def allow(self, project_id: UUID) -> bool: ...
-
-
-class FakeProjectLimiter:
-    def __init__(self, allowed: bool = True) -> None:
-        self.allowed = allowed
-
-    async def allow(self, project_id: UUID) -> bool:
-        return self.allowed
 
 
 class DragonflyProjectLimiter:

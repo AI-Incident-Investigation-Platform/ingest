@@ -1,4 +1,4 @@
-"""Атомарный token bucket проекта для Dragonfly."""
+"""Скрипт атомарного token bucket проекта в Dragonfly."""
 
 TOKEN_BUCKET_LUA = """
 local clock = redis.call('TIME')

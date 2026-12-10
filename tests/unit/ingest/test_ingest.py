@@ -13,9 +13,8 @@ from aio_pika.exceptions import DeliveryError
 from pamqp.commands import Basic
 from starlette.types import Message
 
-from src.core.limiter import FakeProjectLimiter
 from src.core.token_usage import TokenUsage
-from src.main import create_app
+from tests.conftest import AppFactory
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
 ENVIRONMENT_ID = UUID("22222222-2222-4222-8222-222222222222")
@@ -53,11 +52,10 @@ def alert() -> dict[str, object]:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-015")
-async def test_confirmed_ingest_records_one_usage_per_token() -> None:
+async def test_confirmed_ingest_records_one_usage_per_token(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    usage = TokenUsage(publisher)
     tokens = FakeApiTokenReader({"key": token("alert.ingest")})
-    app = create_app(tokens, publisher, token_usage=usage)
+    app = make_app(tokens, publisher)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -70,6 +68,7 @@ async def test_confirmed_ingest_records_one_usage_per_token() -> None:
             "alert.received",
             "alert.received",
         ]
+        usage = await app.state.dishka_container.get(TokenUsage)
         await usage.flush()
         destination, message, _ = publisher.published[-1]
         assert destination == Destination.command("projects", "token.used")
@@ -97,8 +96,8 @@ async def test_confirmed_ingest_records_one_usage_per_token() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-001")
-async def test_unknown_token_is_rejected_before_body_is_read() -> None:
-    app = create_app(FakeApiTokenReader(), FakePublisher())
+async def test_unknown_token_is_rejected_before_body_is_read(make_app: AppFactory) -> None:
+    app = make_app(FakeApiTokenReader(), FakePublisher())
     body_reads = 0
 
     async def receive() -> dict[str, object]:
@@ -134,9 +133,9 @@ async def test_unknown_token_is_rejected_before_body_is_read() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-002")
-async def test_alert_ack_requires_broker_confirm() -> None:
+async def test_alert_ack_requires_broker_confirm(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
@@ -163,9 +162,9 @@ async def test_alert_ack_requires_broker_confirm() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-003")
-async def test_alertmanager_limit_is_50_alerts() -> None:
+async def test_alertmanager_limit_is_50_alerts(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
     payload = {
         "receiver": "aiip",
         "status": "firing",
@@ -191,9 +190,9 @@ async def test_alertmanager_limit_is_50_alerts() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-004")
-async def test_body_larger_than_256_kib_is_rejected() -> None:
+async def test_body_larger_than_256_kib_is_rejected(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
@@ -208,9 +207,9 @@ async def test_body_larger_than_256_kib_is_rejected() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-005")
-async def test_deployment_goes_to_projects_with_deployment_scope() -> None:
+async def test_deployment_goes_to_projects_with_deployment_scope(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("deployment.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("deployment.ingest")}), publisher)
     payload = {
         "source_event_id": "deploy-1",
         "project_id": str(PROJECT_ID),
@@ -238,9 +237,9 @@ async def test_deployment_goes_to_projects_with_deployment_scope() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-006")
-async def test_wrong_scope_is_rejected_without_publish() -> None:
+async def test_wrong_scope_is_rejected_without_publish(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("deployment.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("deployment.ingest")}), publisher)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
@@ -253,12 +252,12 @@ async def test_wrong_scope_is_rejected_without_publish() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-007")
-async def test_project_rate_limit_returns_retry_after() -> None:
+async def test_project_rate_limit_returns_retry_after(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(
+    app = make_app(
         FakeApiTokenReader({"secret": token("alert.ingest")}),
         publisher,
-        FakeProjectLimiter(allowed=False),
+        allowed=False,
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
@@ -273,9 +272,9 @@ async def test_project_rate_limit_returns_retry_after() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-008")
-async def test_foreign_project_is_rejected() -> None:
+async def test_foreign_project_is_rejected(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
     payload = alert()
     payload["project_id"] = "99999999-9999-4999-8999-999999999999"
     async with httpx.AsyncClient(
@@ -290,9 +289,9 @@ async def test_foreign_project_is_rejected() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-009")
-async def test_alertmanager_returns_receipt_for_each_alert() -> None:
+async def test_alertmanager_returns_receipt_for_each_alert(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
     payload = {
         "receiver": "aiip",
         "status": "firing",
@@ -319,8 +318,8 @@ async def test_alertmanager_returns_receipt_for_each_alert() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-010")
-async def test_error_request_id_matches_header_and_is_not_zero() -> None:
-    app = create_app(FakeApiTokenReader(), FakePublisher())
+async def test_error_request_id_matches_header_and_is_not_zero(make_app: AppFactory) -> None:
+    app = make_app(FakeApiTokenReader(), FakePublisher())
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
@@ -332,7 +331,7 @@ async def test_error_request_id_matches_header_and_is_not_zero() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-011")
-async def test_alertmanager_retry_keeps_receipt_after_partial_publish() -> None:
+async def test_alertmanager_retry_keeps_receipt_after_partial_publish(make_app: AppFactory) -> None:
     class FailSecondPublisher(FakePublisher):
         def __init__(self) -> None:
             super().__init__()
@@ -351,7 +350,7 @@ async def test_alertmanager_retry_keeps_receipt_after_partial_publish() -> None:
             await super().publish(destination, body, message, headers)
 
     publisher = FailSecondPublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
     payload = {
         "receiver": "aiip",
         "status": "firing",
@@ -384,9 +383,9 @@ async def test_alertmanager_retry_keeps_receipt_after_partial_publish() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-012")
-async def test_alertmanager_ignores_unneeded_native_fields() -> None:
+async def test_alertmanager_ignores_unneeded_native_fields(make_app: AppFactory) -> None:
     publisher = FakePublisher()
-    app = create_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
     payload = {
         "receiver": "aiip",
         "status": "firing",
@@ -413,7 +412,7 @@ async def test_alertmanager_ignores_unneeded_native_fields() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="ING-013")
-async def test_broker_nack_for_alert_queue_returns_429() -> None:
+async def test_broker_nack_for_alert_queue_returns_429(make_app: AppFactory) -> None:
     class NackingPublisher(FakePublisher):
         async def publish(
             self,
@@ -424,7 +423,7 @@ async def test_broker_nack_for_alert_queue_returns_429() -> None:
         ) -> None:
             raise DependencyUnavailableError("rabbitmq") from DeliveryError(None, Basic.Nack())
 
-    app = create_app(FakeApiTokenReader({"secret": token("alert.ingest")}), NackingPublisher())
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), NackingPublisher())
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:

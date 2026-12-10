@@ -8,10 +8,9 @@ from aiip_kit.messaging.message import Actor, MessageV1
 from aiip_kit.messaging.publisher import Publisher
 from aiip_kit.messaging.topology import Destination
 
-log = logging.getLogger(__name__)
+from src.core.config import cfg
 
-MAX_TOKENS_PER_BATCH = 10_000
-FLUSH_INTERVAL = 60
+log = logging.getLogger(__name__)
 
 
 class TokenUsage:
@@ -24,7 +23,7 @@ class TokenUsage:
     def record(self, token_id: UUID) -> None:
         previous = self._latest.pop(token_id, None)
         now = datetime.now(UTC)
-        if len(self._latest) >= MAX_TOKENS_PER_BATCH:
+        if len(self._latest) >= cfg.token_usage.max_tokens:
             del self._latest[next(iter(self._latest))]
         self._latest[token_id] = max(previous, now) if previous is not None else now
 
@@ -55,5 +54,5 @@ class TokenUsage:
 
     async def run(self) -> None:
         while True:
-            await asyncio.sleep(FLUSH_INTERVAL)
+            await asyncio.sleep(cfg.token_usage.flush_interval)
             await self.flush()

@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 from pydantic_settings import (
@@ -21,11 +22,10 @@ class Cache(BaseModel):
     port: int = 6379
     password: str = ""
     db: int = 0
+    timeout: float = Field(default=2.0, gt=0)
 
     @property
     def url(self) -> str:
-        from urllib.parse import quote
-
         credentials = f"default:{quote(self.password, safe='')}@" if self.password else ""
         return f"redis://{credentials}{self.host}:{self.port}/{self.db}"
 
@@ -42,6 +42,12 @@ class Auth(BaseModel):
     url: str = "http://auth.apps:8001"
     client_id: str = "ingest"
     client_secret: str = ""
+    timeout: float = Field(default=2.0, gt=0)
+
+
+class TokenUsageConfig(BaseModel):
+    max_tokens: int = Field(default=10_000, gt=0)
+    flush_interval: float = Field(default=60, gt=0)
 
 
 class Tracing(BaseModel):
@@ -60,6 +66,7 @@ class Config(BaseSettings):
     rabbitmq: Rabbitmq = Field(default_factory=Rabbitmq)
     projects: Projects = Field(default_factory=Projects)
     auth: Auth = Field(default_factory=Auth)
+    token_usage: TokenUsageConfig = Field(default_factory=TokenUsageConfig)
     tracing: Tracing = Field(default_factory=Tracing)
 
     def missing_required(self) -> list[str]:
@@ -81,8 +88,8 @@ class Config(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        path = Path(__file__).parents[2] / "config.toml"
+        path = Path(__file__).parents[3] / "config.toml"
         sources: list[PydanticBaseSettingsSource] = [EnvSettingsSource(settings_cls)]
         if path.exists():
-            sources.append(TomlConfigSettingsSource(settings_cls))
+            sources.append(TomlConfigSettingsSource(settings_cls, toml_file=path))
         return tuple(sources)

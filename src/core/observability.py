@@ -70,18 +70,15 @@ def setup_app_observability(app: FastAPI) -> None:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-def setup_tracing(app: FastAPI, endpoint: str) -> None:
+def setup_tracing(app: FastAPI, endpoint: str) -> TracerProvider:
     provider = TracerProvider(resource=Resource.create({SERVICE_NAME: "ingest"}))
     provider.add_span_processor(
         BatchSpanProcessor(OTLPSpanExporter(endpoint=f"{endpoint.rstrip('/')}/v1/traces"))
     )
     trace.set_tracer_provider(provider)
-    FastAPIInstrumentor.instrument_app(app, excluded_urls="/health,/ready,/metrics")
-    RedisInstrumentor().instrument()
-    HTTPXClientInstrumentor().instrument()
-
-
-def shutdown_tracing() -> None:
-    provider = trace.get_tracer_provider()
-    if isinstance(provider, TracerProvider):
-        provider.shutdown()
+    FastAPIInstrumentor.instrument_app(
+        app, tracer_provider=provider, excluded_urls="/health,/ready,/metrics"
+    )
+    RedisInstrumentor().instrument(tracer_provider=provider)
+    HTTPXClientInstrumentor().instrument(tracer_provider=provider)
+    return provider
