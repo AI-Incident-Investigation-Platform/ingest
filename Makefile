@@ -5,7 +5,7 @@ UV := uv
 CLUSTER := aiip
 CONTEXT := k3d-$(CLUSTER)
 KUBECTL := kubectl --context $(CONTEXT) -n apps
-IMAGE := aiip-ingest:$(shell date +%Y%m%d%H%M%S)
+TAG_FILE := .image-tag
 ON_HOST := CACHE__HOST=localhost PROJECTS__URL=http://localhost:8003 \
            AUTH__URL=http://localhost:8001 TRACING__OTLP_ENDPOINT=http://localhost:4318 \
            RABBITMQ__URL=$$(sed -n 's|^url = "\(amqp://[^@]*@\)[^:/]*\(.*\)"|\1localhost\2|p' config.toml)
@@ -42,16 +42,22 @@ run:
 	$(ON_HOST) $(UV) run python -m src
 
 build:
-	docker build -q -t $(IMAGE) . >/dev/null
-	k3d image import $(IMAGE) -c $(CLUSTER)
+	@TAG=aiip-ingest:$$(date +%Y%m%d%H%M%S); \
+	docker build -q -t $$TAG . >/dev/null; \
+	k3d image import $$TAG -c $(CLUSTER); \
+	echo $$TAG > $(TAG_FILE); \
+	echo "собран $$TAG"
 
 secret:
 	@test -f config.toml || { echo "нужен config.toml: make config"; exit 1; }
 	@$(KUBECTL) create secret generic ingest --from-file=config.toml --dry-run=client -o yaml | $(KUBECTL) apply -f - >/dev/null
 
 deploy:
-	kubectl kustomize k8s | sed 's|aiip-ingest:latest|$(IMAGE)|' | kubectl --context $(CONTEXT) apply -f -
-	@$(KUBECTL) rollout status deploy/ingest --timeout=150s || { $(KUBECTL) rollout undo deploy/ingest; exit 1; }
+	@test -f $(TAG_FILE) || { echo "нет $(TAG_FILE): сначала make build"; exit 1; }
+	@grep -q "aiip-ingest:latest" k8s/ingest.yaml || { echo "в k8s/ingest.yaml нет aiip-ingest:latest — замена образа не сработает"; exit 1; }
+	@IMAGE=$$(cat $(TAG_FILE)); \
+	kubectl kustomize k8s | sed "s|aiip-ingest:latest|$$IMAGE|" | kubectl --context $(CONTEXT) apply -f -; \
+	$(KUBECTL) rollout status deploy/ingest --timeout=150s || { $(KUBECTL) rollout undo deploy/ingest; exit 1; }
 
 up: build secret deploy
 
