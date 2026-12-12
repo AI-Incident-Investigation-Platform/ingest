@@ -36,6 +36,7 @@ class Rabbitmq(BaseModel):
 
 class Projects(BaseModel):
     url: str = "http://projects.apps:8003"
+    timeout: float = Field(default=5, gt=0)
 
 
 class Auth(BaseModel):

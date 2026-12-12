@@ -14,7 +14,7 @@ class ProjectTokensProvider(Provider):
 
     @provide
     async def http(self) -> AsyncIterator[httpx.AsyncClient]:
-        async with httpx.AsyncClient() as http:
+        async with httpx.AsyncClient(timeout=cfg.projects.timeout) as http:
             yield http
 
     @provide

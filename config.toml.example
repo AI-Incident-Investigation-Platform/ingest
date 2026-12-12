@@ -13,6 +13,7 @@ db = 0
 url = ""
 
 [projects]
+timeout = 5
 url = "http://projects.apps:8003"
 
 [auth]
