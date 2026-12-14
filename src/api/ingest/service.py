@@ -1,6 +1,8 @@
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from itertools import batched
 from uuid import UUID
 
 from aiip_kit.api_tokens.reader import ApiTokenInfo, ApiTokenReader
@@ -17,7 +19,8 @@ from src.api.exc.ingest import (
     ProjectRateLimitedError,
     ScopeDeniedError,
 )
-from src.api.ingest.dto import AlertmanagerBatch, ScopedFact
+from src.api.ingest.dto import AlertmanagerBatch, AlertmanagerFact, ScopedFact
+from src.core.config import cfg
 from src.core.dragonfly.limiter import ProjectLimiter
 from src.core.rabbitmq.exc import PublishNackError
 from src.core.rabbitmq.service import RabbitmqService
@@ -54,19 +57,32 @@ class IngestService:
         batch = await read_body()
         if token.environment_id is None:
             raise MissingEnvironmentError
-        receipts = []
-        for alert in batch.alerts:
-            receipt_id = uuid.uuid5(
-                token.token_id,
-                f"alertmanager:{batch.receiver}:{alert.fingerprint}:"
-                f"{alert.started_at.isoformat()}:{alert.status}",
+        receipts: list[UUID] = []
+        for group in batched(batch.alerts, cfg.rabbitmq.alertmanager_window, strict=False):
+            if len(group) == 1:
+                receipts.append(await self._publish_native(token, batch.receiver, group[0]))
+                continue
+            # Не оставляем публикации в фоне после ошибки. gather сохраняет порядок входа.
+            results = await asyncio.gather(
+                *(self._publish_native(token, batch.receiver, alert) for alert in group),
+                return_exceptions=True,
             )
-            receipts.append(
-                await self._publish_alert(
-                    token, "alertmanager", alert.payload, receipt_id=receipt_id
-                )
-            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+                receipts.append(result)
         return tuple(receipts)
+
+    async def _publish_native(
+        self, token: ApiTokenInfo, receiver: str, alert: AlertmanagerFact
+    ) -> UUID:
+        receipt_id = uuid.uuid5(
+            token.token_id,
+            f"alertmanager:{receiver}:{alert.fingerprint}:{alert.started_at.isoformat()}:{alert.status}",
+        )
+        return await self._publish_alert(
+            token, "alertmanager", alert.payload, receipt_id=receipt_id
+        )
 
     async def deployment(
         self, key: str | None, read_body: Callable[[], Awaitable[ScopedFact]]

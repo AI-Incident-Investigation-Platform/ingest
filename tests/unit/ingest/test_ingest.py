@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -13,6 +14,7 @@ from aio_pika.exceptions import DeliveryError
 from pamqp.commands import Basic
 from starlette.types import Message
 
+from src.core.config import cfg
 from src.core.token_usage import TokenUsage
 from tests.conftest import AppFactory
 
@@ -379,6 +381,80 @@ async def test_alertmanager_retry_keeps_receipt_after_partial_publish(make_app: 
     receipt_ids = second.json()["receipt_ids"]
     assert publisher.published[0][1].data["receipt_id"] == receipt_ids[0]
     assert [message.data["receipt_id"] for _, message, _ in publisher.published[1:]] == receipt_ids
+
+
+@pytest.mark.asyncio
+@pytest.mark.case(id="ING-018")
+@pytest.mark.parametrize("failure", [None, 429, 503])
+async def test_alertmanager_waits_for_inflight_confirms(
+    make_app: AppFactory, monkeypatch: pytest.MonkeyPatch, failure: int | None
+) -> None:
+    monkeypatch.setattr(cfg.rabbitmq, "alertmanager_window", 3)
+    release = asyncio.Event()
+    third_done = asyncio.Event()
+    started: dict[str, str] = {}
+
+    class DelayedPublisher(FakePublisher):
+        async def publish(
+            self,
+            destination: Destination,
+            body: bytes,
+            message: MessageV1,
+            headers: Mapping[str, str],
+        ) -> None:
+            fingerprint = message.data["payload"]["fingerprint"]
+            started[fingerprint] = message.data["receipt_id"]
+            if fingerprint == "0":
+                await release.wait()
+            if fingerprint == "1" and failure:
+                if failure == 429:
+                    raise DependencyUnavailableError("rabbitmq") from DeliveryError(
+                        None, Basic.Nack()
+                    )
+                raise DependencyUnavailableError("rabbitmq")
+            await super().publish(destination, body, message, headers)
+            if fingerprint == "2":
+                third_done.set()
+
+    publisher = DelayedPublisher()
+    app = make_app(FakeApiTokenReader({"secret": token("alert.ingest")}), publisher)
+    payload = {
+        "receiver": "aiip",
+        "status": "firing",
+        "alerts": [
+            {
+                "status": "firing",
+                "labels": {},
+                "startsAt": "2026-11-05T10:00:00Z",
+                "fingerprint": str(i),
+            }
+            for i in range(5)
+        ],
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        pending = asyncio.create_task(
+            client.post(
+                "/api/v1/ingest/alertmanager", json=payload, headers={"X-Ingest-Key": "secret"}
+            )
+        )
+        try:
+            await asyncio.wait_for(third_done.wait(), timeout=2)
+            assert not pending.done()
+            assert set(started) == {"0", "1", "2"}
+        finally:
+            release.set()
+            response = await pending
+    if failure:
+        assert response.status_code == failure
+        assert set(started) == {"0", "1", "2"}
+        assert len(publisher.published) == 2
+        if failure == 429:
+            assert response.headers["Retry-After"] == "1"
+    else:
+        assert response.status_code == 202
+        assert response.json()["receipt_ids"] == [started[str(i)] for i in range(5)]
 
 
 @pytest.mark.asyncio

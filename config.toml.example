@@ -11,6 +11,7 @@ db = 0
 
 [rabbitmq]
 url = ""
+alertmanager_window = 8
 
 [projects]
 timeout = 5

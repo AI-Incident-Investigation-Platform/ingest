@@ -32,6 +32,7 @@ class Cache(BaseModel):
 
 class Rabbitmq(BaseModel):
     url: str = ""
+    alertmanager_window: int = Field(default=8, ge=1, le=50)
 
 
 class Projects(BaseModel):

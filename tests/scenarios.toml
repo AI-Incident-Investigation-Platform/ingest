@@ -100,3 +100,9 @@ id = "ING-017"
 title = "Метрики HTTP используют полный шаблон маршрута с префиксом"
 layer = "unit"
 domain = "observability"
+
+[[scenario]]
+id = "ING-018"
+title = "Alertmanager ждёт подтверждения группы, возвращает квитанции по порядку и останавливается после ошибки"
+layer = "unit"
+domain = "ingest"
