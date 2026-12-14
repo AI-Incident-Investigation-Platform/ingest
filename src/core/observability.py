@@ -2,10 +2,10 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.responses import Response
 from fastapi.routing import iter_route_contexts
 from opentelemetry import trace
@@ -17,7 +17,9 @@ from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from starlette.routing import Match
+from starlette.datastructures import MutableHeaders
+from starlette.routing import BaseRoute, Match
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.core.metrics import HTTP_DURATION, HTTP_REQUESTS, HTTP_REQUESTS_ACTIVE
 
@@ -47,30 +49,52 @@ def setup_logging() -> None:
     logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
 
 
-def setup_app_observability(app: FastAPI) -> None:
-    @app.middleware("http")
-    async def observe(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        if request.url.path in {"/health", "/ready", "/metrics"}:
-            return await call_next(request)
-        current_trace_id = trace_id()
-        request.state.request_id = (
-            current_trace_id if current_trace_id != "0" * 32 else uuid.uuid4().hex
-        )
-        start = time.perf_counter()
-        with HTTP_REQUESTS_ACTIVE.labels(request.method).track_inprogress():
-            response = await call_next(request)
-        route_path = "unmatched"
-        for route in iter_route_contexts(app.routes):
-            match, _ = route.matches(request.scope)
+class ObservabilityMiddleware:
+    def __init__(self, app: ASGIApp, routes: Sequence[BaseRoute]) -> None:
+        self._app = app
+        self._routes = tuple(iter_route_contexts(routes))
+        self._static = {
+            route.path for route in self._routes if route.path and "{" not in route.path
+        }
+
+    def _template(self, scope: Scope) -> str:
+        path: str = scope["path"]
+        if path in self._static:
+            return path
+        for route in self._routes:
+            match, _ = route.matches(scope)
             if match != Match.NONE:
-                route_path = route.path or "unmatched"
-                break
-        HTTP_REQUESTS.labels(request.method, route_path, str(response.status_code)).inc()
-        HTTP_DURATION.labels(request.method, route_path).observe(time.perf_counter() - start)
-        response.headers["X-Request-ID"] = request.state.request_id
-        return response
+                return route.path or "unmatched"
+        return "unmatched"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] in {"/health", "/ready", "/metrics"}:
+            await self._app(scope, receive, send)
+            return
+        current_trace_id = trace_id()
+        request_id = current_trace_id if current_trace_id != "0" * 32 else uuid.uuid4().hex
+        scope.setdefault("state", {})["request_id"] = request_id
+        method = scope["method"]
+        start = time.perf_counter()
+
+        async def observe(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Request-ID"] = request_id
+                template = self._template(scope)
+                HTTP_REQUESTS.labels(method, template, str(message["status"])).inc()
+                HTTP_DURATION.labels(method, template).observe(time.perf_counter() - start)
+            await send(message)
+
+        active = HTTP_REQUESTS_ACTIVE.labels(method)
+        active.inc()
+        try:
+            await self._app(scope, receive, observe)
+        finally:
+            active.dec()
+
+
+def setup_app_observability(app: FastAPI) -> None:
+    app.add_middleware(ObservabilityMiddleware, routes=app.routes)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:
