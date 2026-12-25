@@ -108,7 +108,10 @@ def setup_tracing(app: FastAPI, endpoint: str) -> TracerProvider:
     )
     trace.set_tracer_provider(provider)
     FastAPIInstrumentor.instrument_app(
-        app, tracer_provider=provider, excluded_urls="/health,/ready,/metrics"
+        app,
+        tracer_provider=provider,
+        excluded_urls="/health,/ready,/metrics",
+        exclude_spans=["receive", "send"],
     )
     RedisInstrumentor().instrument(tracer_provider=provider)
     HTTPXClientInstrumentor().instrument(tracer_provider=provider)

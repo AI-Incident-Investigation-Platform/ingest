@@ -16,7 +16,8 @@ publisher confirm. `202` означает, что брокер подтверд�
 
 ## Разработка
 
-Python 3.14, uv, Docker и инфра AIIP. Сначала получи параметры инфраструктуры
+Python 3.14, uv, Docker и инфра AIIP. Для запуска, тестов и сборки нужен
+соседний репозиторий `../aiip-kit`. Сначала получи параметры инфраструктуры
 через `make -C ../infra service name=ingest`, затем `make config` и заполни
 локальный `config.toml`: адреса и учётные данные Dragonfly/RabbitMQ, а также
 `auth.client_secret`, выданный `auth` для клиента `ingest`. Секреты в git
