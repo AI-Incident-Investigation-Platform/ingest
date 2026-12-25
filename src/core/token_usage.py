@@ -19,6 +19,7 @@ class TokenUsage:
     def __init__(self, publisher: Publisher) -> None:
         self._publisher = publisher
         self._latest: dict[UUID, datetime] = {}
+        self._pending = asyncio.Event()
 
     def record(self, token_id: UUID) -> None:
         previous = self._latest.pop(token_id, None)
@@ -26,11 +27,13 @@ class TokenUsage:
         if len(self._latest) >= cfg.token_usage.max_tokens:
             del self._latest[next(iter(self._latest))]
         self._latest[token_id] = max(previous, now) if previous is not None else now
+        self._pending.set()
 
     async def flush(self) -> None:
         if not self._latest:
             return
         batch, self._latest = self._latest, {}
+        self._pending.clear()
         message = MessageV1.command(
             "token.used",
             "ingest",
@@ -54,5 +57,6 @@ class TokenUsage:
 
     async def run(self) -> None:
         while True:
+            await self._pending.wait()
             await asyncio.sleep(cfg.token_usage.flush_interval)
             await self.flush()
