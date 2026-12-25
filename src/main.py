@@ -43,7 +43,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app(container: AsyncContainer) -> FastAPI:
-    app = FastAPI(title="AIIP ingest", lifespan=lifespan)
+    app = FastAPI(title="AIIP ingest", version=cfg.service.version, lifespan=lifespan)
     app.state.tracer_provider = None
     setup_dishka(container, app)
     setup_app_observability(app)

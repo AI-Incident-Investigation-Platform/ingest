@@ -106,3 +106,9 @@ id = "ING-018"
 title = "Alertmanager ждёт подтверждения группы, возвращает квитанции по порядку и останавливается после ошибки"
 layer = "unit"
 domain = "ingest"
+
+[[scenario]]
+id = "RELEASE-001"
+title = "Версия сервиса и OpenAPI совпадает с версией проекта в pyproject.toml"
+layer = "unit"
+domain = "architecture"
