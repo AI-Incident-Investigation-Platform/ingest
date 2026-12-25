@@ -1,10 +1,10 @@
 [project]
 name = "ingest"
-version = "0.1.0"
+version = "1.0.1"
 description = "Приём алертов и выкаток AIIP"
 requires-python = ">=3.14"
 dependencies = [
-    "aiip-kit @ https://github.com/AI-Incident-Investigation-Platform/aiip-kit/archive/refs/tags/v0.1.0.tar.gz",
+    "aiip-kit",
     "dishka>=1.10.1",
     "fastapi>=0.143.3",
     "httpx>=0.28.1",
@@ -19,6 +19,9 @@ dependencies = [
     "opentelemetry-instrumentation-httpx>=0.66b2",
     "opentelemetry-instrumentation-redis>=0.66b1",
 ]
+
+[tool.uv.sources]
+aiip-kit = { path = "../aiip-kit", editable = true }
 
 [dependency-groups]
 dev = ["mypy>=2.4.0", "pytest>=9.1.1", "pytest-asyncio>=1.4.0", "ruff>=0.17.1"]

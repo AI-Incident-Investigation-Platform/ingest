@@ -42,8 +42,8 @@ run:
 	$(ON_HOST) $(UV) run python -m src
 
 build:
-	@TAG=aiip-ingest:$$(date +%Y%m%d%H%M%S); \
-	docker build -q -t $$TAG . >/dev/null; \
+	@set -e; TAG=aiip-ingest:$$(date +%Y%m%d%H%M%S); \
+	docker build --build-context kit=../aiip-kit -q -t $$TAG . >/dev/null; \
 	k3d image import $$TAG -c $(CLUSTER); \
 	echo $$TAG > $(TAG_FILE); \
 	echo "собран $$TAG"
