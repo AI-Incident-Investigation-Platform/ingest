@@ -13,7 +13,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
-from opentelemetry.sdk.resources import SERVICE_NAME, Resource
+from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -21,6 +21,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.routing import BaseRoute, Match
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.core.config import cfg
 from src.core.metrics import HTTP_DURATION, HTTP_REQUESTS, HTTP_REQUESTS_ACTIVE
 
 
@@ -35,6 +36,7 @@ class JsonFormatter(logging.Formatter):
             {
                 "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
                 "level": record.levelname,
+                "service_version": cfg.service.version,
                 "src": record.name,
                 "trace_id": trace_id(),
                 "message": record.getMessage(),
@@ -102,7 +104,9 @@ def setup_app_observability(app: FastAPI) -> None:
 
 
 def setup_tracing(app: FastAPI, endpoint: str) -> TracerProvider:
-    provider = TracerProvider(resource=Resource.create({SERVICE_NAME: "ingest"}))
+    provider = TracerProvider(
+        resource=Resource.create({SERVICE_NAME: "ingest", SERVICE_VERSION: cfg.service.version})
+    )
     provider.add_span_processor(
         BatchSpanProcessor(OTLPSpanExporter(endpoint=f"{endpoint.rstrip('/')}/v1/traces"))
     )

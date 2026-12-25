@@ -1,4 +1,6 @@
+import tomllib
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import quote
 
 from pydantic import BaseModel, Field
@@ -10,8 +12,13 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
+BASE_DIR = Path(__file__).resolve().parents[3]
+
 
 class Service(BaseModel):
+    version: ClassVar[str] = tomllib.loads(
+        (BASE_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    )["project"]["version"]
     name: str = "ingest"
     port: int = 8005
     bind_host: str = "127.0.0.1"
