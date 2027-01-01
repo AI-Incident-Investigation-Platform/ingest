@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import OrderedDict
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -18,21 +19,23 @@ class TokenUsage:
 
     def __init__(self, publisher: Publisher) -> None:
         self._publisher = publisher
-        self._latest: dict[UUID, datetime] = {}
+        self._latest: OrderedDict[UUID, datetime] = OrderedDict()
         self._pending = asyncio.Event()
 
     def record(self, token_id: UUID) -> None:
-        previous = self._latest.pop(token_id, None)
+        previous = self._latest.get(token_id)
         now = datetime.now(UTC)
-        if len(self._latest) >= cfg.token_usage.max_tokens:
-            del self._latest[next(iter(self._latest))]
+        if previous is not None:
+            self._latest.move_to_end(token_id)
+        elif len(self._latest) >= cfg.token_usage.max_tokens:
+            self._latest.popitem(last=False)
         self._latest[token_id] = max(previous, now) if previous is not None else now
         self._pending.set()
 
     async def flush(self) -> None:
         if not self._latest:
             return
-        batch, self._latest = self._latest, {}
+        batch, self._latest = self._latest, OrderedDict()
         self._pending.clear()
         message = MessageV1.command(
             "token.used",
@@ -45,6 +48,8 @@ class TokenUsage:
             },
             actor=Actor(kind="service", id="ingest"),
         )
+        batch_size = len(batch)
+        del batch
         try:
             await self._publisher.publish(
                 Destination.command("projects", "token.used"),
@@ -53,7 +58,7 @@ class TokenUsage:
                 {},
             )
         except DependencyUnavailableError:
-            log.warning("token_usage.publish_failed", extra={"batch_size": len(batch)})
+            log.warning("token_usage.publish_failed", extra={"batch_size": batch_size})
 
     async def run(self) -> None:
         while True:

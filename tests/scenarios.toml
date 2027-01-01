@@ -108,7 +108,25 @@ layer = "unit"
 domain = "ingest"
 
 [[scenario]]
+id = "ING-019"
+title = "Readiness отражает отказ и восстановление Dragonfly, liveness обходится без сети"
+layer = "unit"
+domain = "health"
+
+[[scenario]]
 id = "RELEASE-001"
 title = "Версия сервиса и OpenAPI совпадает с версией проекта в pyproject.toml"
 layer = "unit"
 domain = "architecture"
+
+[[scenario]]
+id = "ING-020"
+title = "При обрыве HTTP статус учитывается после отправки заголовков, диагностика безопасна"
+layer = "unit"
+domain = "observability"
+
+[[scenario]]
+id = "ING-021"
+title = "Сбой отправки статистики не теряет следующее окно, при переполнении вытесняется давно не использованный токен"
+layer = "unit"
+domain = "ingest"

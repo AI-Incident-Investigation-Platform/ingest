@@ -12,6 +12,8 @@ from aiip_kit.messaging.publisher import FakePublisher
 from aiip_kit.messaging.topology import Destination
 from aio_pika.exceptions import DeliveryError
 from pamqp.commands import Basic
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from starlette.types import Message
 
 from src.core.config import cfg
@@ -21,6 +23,31 @@ from tests.conftest import AppFactory
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
 ENVIRONMENT_ID = UUID("22222222-2222-4222-8222-222222222222")
 TOKEN_ID = UUID("33333333-3333-4333-8333-333333333333")
+
+
+@pytest.mark.asyncio
+@pytest.mark.case(id="ING-019")
+async def test_readiness(make_app: AppFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    async def ping(self: Redis) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ConnectionError
+        if calls == 2:
+            raise RedisError
+        return calls != 3
+
+    monkeypatch.setattr(Redis, "ping", ping)
+    app = make_app(FakeApiTokenReader(), FakePublisher())
+    transport = httpx.ASGITransport(app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/health")).status_code == 200
+        assert calls == 0
+        statuses = [(await client.get("/ready")).status_code for _ in range(4)]
+        assert statuses == [503, 503, 503, 200]
+        assert calls == 4
 
 
 def token(*scopes: str) -> ApiTokenInfo:
@@ -50,6 +77,56 @@ def alert() -> dict[str, object]:
         "title": "HTTP 500",
         "started_at": "2026-11-05T10:00:00Z",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.case(id="ING-021")
+@pytest.mark.parametrize("record_before_failure", [True, False])
+async def test_usage_after_failed_window(record_before_failure: bool) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Publisher(FakePublisher):
+        async def publish(
+            self,
+            destination: Destination,
+            body: bytes,
+            message: MessageV1,
+            headers: Mapping[str, str],
+        ) -> None:
+            if not started.is_set():
+                started.set()
+                await release.wait()
+                raise DependencyUnavailableError("rabbitmq")
+            await super().publish(destination, body, message, headers)
+
+    publisher = Publisher()
+    usage = TokenUsage(publisher)
+    usage.record(TOKEN_ID)
+    ids = [UUID(int=i) for i in range(cfg.token_usage.max_tokens + 1)]
+
+    def fill_window() -> None:
+        for token_id in ids[:-1]:
+            usage.record(token_id)
+        usage.record(ids[0])
+        usage.record(ids[-1])
+
+    async with asyncio.timeout(5):
+        sending = asyncio.create_task(usage.flush())
+        await started.wait()
+        if record_before_failure:
+            fill_window()
+        release.set()
+        await sending
+        if not record_before_failure:
+            fill_window()
+        await usage.flush()
+        await usage.flush()
+    [(_, message, _)] = publisher.published
+    assert [UUID(item["token_id"]) for item in message.data["items"]] == [
+        *ids[2:-1],
+        ids[0],
+        ids[-1],
+    ]
 
 
 @pytest.mark.asyncio
