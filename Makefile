@@ -54,7 +54,7 @@ secret:
 
 deploy:
 	@test -f $(TAG_FILE) || { echo "нет $(TAG_FILE): сначала make build"; exit 1; }
-	@grep -q "aiip-ingest:latest" k8s/ingest.yaml || { echo "в k8s/ingest.yaml нет aiip-ingest:latest — замена образа не сработает"; exit 1; }
+	@grep -q "aiip-ingest:latest" k8s/deployment.yaml || { echo "в k8s/deployment.yaml нет aiip-ingest:latest — замена образа не сработает"; exit 1; }
 	@IMAGE=$$(cat $(TAG_FILE)); \
 	kubectl kustomize k8s | sed "s|aiip-ingest:latest|$$IMAGE|" | kubectl --context $(CONTEXT) apply -f -; \
 	$(KUBECTL) rollout status deploy/ingest --timeout=150s || { $(KUBECTL) rollout undo deploy/ingest; exit 1; }
