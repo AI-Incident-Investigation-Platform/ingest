@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import time
@@ -79,20 +80,43 @@ class ObservabilityMiddleware:
         method = scope["method"]
         start = time.perf_counter()
 
+        status: int | None = None
+        fallback = "500"
+
         async def observe(message: Message) -> None:
+            nonlocal status
             if message["type"] == "http.response.start":
                 MutableHeaders(scope=message)["X-Request-ID"] = request_id
-                template = self._template(scope)
-                HTTP_REQUESTS.labels(method, template, str(message["status"])).inc()
-                HTTP_DURATION.labels(method, template).observe(time.perf_counter() - start)
             await send(message)
+            if message["type"] == "http.response.start":
+                status = message["status"]
 
         active = HTTP_REQUESTS_ACTIVE.labels(method)
         active.inc()
         try:
             await self._app(scope, receive, observe)
+        except asyncio.CancelledError:
+            fallback = "cancelled"
+            logging.getLogger(__name__).warning(
+                "HTTP-запрос отменён, отправленный статус: %s",
+                status,
+                extra={"event": "http.cancelled", "status_code": status},
+            )
+            raise
+        except Exception as exc:
+            logging.getLogger(__name__).error(
+                "HTTP-запрос прерван: %s, отправленный статус: %s",
+                type(exc).__name__,
+                status,
+                extra={"event": "http.request", "status_code": status or 500},
+            )
+            raise
         finally:
             active.dec()
+            template = self._template(scope)
+            label = str(status) if status is not None else fallback
+            HTTP_REQUESTS.labels(method, template, label).inc()
+            HTTP_DURATION.labels(method, template).observe(time.perf_counter() - start)
 
 
 def setup_app_observability(app: FastAPI) -> None:

@@ -55,7 +55,7 @@ class ApiErrorHandler:
                 "error": {
                     "code": "ingest.dependency_unavailable",
                     "message": "Зависимость недоступна",
-                    "request_id": request.state.request_id,
+                    "request_id": getattr(request.state, "request_id", None),
                 }
             },
             status_code=503,
